@@ -1,0 +1,102 @@
+# Self-hosted zero-trust home lab
+
+A private mesh VPN that connects two physical sites, a laptop and a phone, built on **Headscale** (self-hosted Tailscale control server) running on an **Oracle Cloud Always Free** Arm VM for **$0/month**. On top of it: a VPN-only **Nextcloud**, least-privilege access rules, read-only monitoring, and an AI ops agent on Telegram that can observe everything but change nothing.
+
+**Why:** the home ISP uses carrier-grade NAT, so nothing at home can accept inbound connections. A small cloud VM coordinates the mesh; every device connects *outbound*, and traffic flows directly peer-to-peer over WireGuard.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph cloud["Oracle Cloud · Always Free Arm VM"]
+        caddy["Caddy<br/>TLS (Let's Encrypt)"]
+        hs["Headscale<br/>control server"]
+        nc["Nextcloud<br/>VPN-only (Podman pod)"]
+        ai["Hermes AI agent<br/>read-only"]
+        caddy --> hs
+        caddy --> nc
+    end
+    subgraph home["Home · behind CGNAT"]
+        r1["Proxmox LXC<br/>subnet router"] --- lan1[("Home LAN")]
+    end
+    subgraph site2["Second site"]
+        r2["RHEL server<br/>subnet router"] --- lan2[("Site LAN")]
+    end
+    laptop["Laptop"]
+    phone["Phone"]
+
+    laptop -. "WireGuard, direct P2P" .- r1
+    laptop -. "WireGuard, direct P2P" .- r2
+    phone -. "WireGuard" .- r1
+    laptop & phone & r1 & r2 -- "coordination (HTTPS)" --> caddy
+```
+
+| Layer | Choice | Detail |
+| --- | --- | --- |
+| Control plane | Headscale + Caddy | Official release binary, hardened systemd unit, automatic HTTPS |
+| Data plane | Tailscale clients (WireGuard) | Direct P2P via UDP 41641, DERP relay only as fallback |
+| Routing | 2 subnet routers + 1 exit node | Both LANs reachable from anywhere; private browsing on public Wi-Fi |
+| Apps | Nextcloud 35, PostgreSQL 17, Redis 8 | Podman Quadlet pod, systemd-managed, `403` to anything outside the VPN |
+| Host | Oracle Linux 10 (aarch64) | SELinux enforcing, firewalld, key-only SSH, nightly security updates |
+| Cost guard | OCI quota policy | Blocks every non-free resource, so the account stays at $0 |
+
+## Security design
+
+- **Least-privilege ACLs** ([policy](headscale/policy.example.hujson)): personal devices reach everything; servers cannot start connections to personal devices or to each other, except two narrow paths.
+
+  | From | To | Allowed |
+  | --- | --- | --- |
+  | Laptop, phone | All devices, both LANs, exit node | ✅ |
+  | Cloud VM | Site-2 server SSH (backups) | ✅ |
+  | Cloud VM | Metrics pages only, ports 9100 / 8006 | ✅ |
+  | Any server | Anything else | ❌ |
+
+- **Nothing exposed at home:** no port forwarding; sites connect outbound only.
+- **VPN-only apps:** Nextcloud answers `403` on the public IP ([Caddyfile](headscale/Caddyfile.example)).
+- **Patch hygiene:** full upgrade with a boot-volume backup first, then `dnf-automatic` security updates nightly with reboot only when needed.
+
+## Read-only monitoring and an AI agent with an approval gate
+
+Each machine publishes a **read-only metrics page** (Prometheus `node_exporter` + a root-owned status collector). The AI agent reads those pages over the VPN and has **no login or key on any machine**, so it can observe but never act.
+
+```mermaid
+flowchart LR
+    m["Each machine<br/>node_exporter :9100<br/>+ status collector"] -- "HTTP GET over VPN<br/>(ACL: 9100 only)" --> f["fleet-status<br/>health report"]
+    f --> h["Hermes agent<br/>(no sudo, no keys)"] -- "alerts · reports<br/>change proposals U-001" --> t["Owner on Telegram"]
+    t -. "approves, then applies<br/>the change by hand" .-> m
+```
+
+The collector reports pending/security updates, reboot-required, failed systemd units, container state and restart loops, failed SSH logins, TLS days left, VPN device status (unknown device = CRITICAL) and component versions. Design rule: **enforce "no changes without approval" with permissions, not prompts.**
+
+## Results
+
+| Metric | Value |
+| --- | --- |
+| Monthly cost | **$0** (Always Free + quota policy) |
+| Laptop to cloud VM latency | **20 ms direct** vs 218 ms through a relay (after opening UDP 41641) |
+| Public exposure of the VM | 22 (key-only), 80/443 (Caddy), UDP 41641 |
+| Nextcloud from the internet | `403`, reachable only over the VPN |
+
+## Repository
+
+```
+headscale/   setup.sh (Headscale + Caddy installer), policy.example.hujson, Caddyfile.example
+nextcloud/   nextcloud-setup.sh (Podman Quadlet pod, VPN-only Caddy site, split DNS)
+monitoring/  install-monitoring.sh, node-status.sh (read-only collector), fleet-status.py
+hermes/      SOUL.monitoring.md (agent rules: read-only, official sources, approval IDs)
+oci/         launch-retry.sh (retries Always Free A1 launches until capacity frees up)
+```
+
+## Quick start
+
+1. Create the VM (Oracle Linux 10, Ampere A1); use `oci/launch-retry.sh` if the region is out of capacity.
+2. `bash headscale/setup.sh vpn.example.com me` on the VM, then join devices with `tailscale up --login-server https://vpn.example.com`.
+3. Apply `headscale/policy.example.hujson` (`headscale policy check`, then restart Headscale).
+4. Optional: `bash nextcloud/nextcloud-setup.sh cloud.example.com <vm-vpn-ip>`.
+5. Optional: `sudo bash monitoring/install-monitoring.sh --listen <vpn-ip>:9100 --allow-from <monitor-vpn-ip>` on each machine.
+
+Names, IPs and domains in this repo are placeholders.
+
+## License
+
+MIT

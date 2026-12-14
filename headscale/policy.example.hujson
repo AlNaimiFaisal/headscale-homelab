@@ -1,0 +1,39 @@
+// Headscale access rules 
+// Personal devices (laptop, phone) may reach everything: all devices, both LANs, exit node.
+// Servers may not start connections to personal devices or to each other,
+// except cloud-vps -> site2-server SSH (for backups).
+{
+  "hosts": {
+    "laptop":           "100.64.0.1/32",
+    "laptop-v6":        "fd7a:115c:a1e0::1/128",
+    "phone":        "100.64.0.2/32",
+    "phone-v6":     "fd7a:115c:a1e0::2/128",
+    "cloud-vps":    "100.64.0.3/32",
+    "cloud-vps-v6": "fd7a:115c:a1e0::3/128",
+    "home-router":    "100.64.0.4/32",
+    "home-router-v6": "fd7a:115c:a1e0::4/128",
+    "site2-server":         "100.64.0.5/32",
+    "site2-server-v6":      "fd7a:115c:a1e0::5/128",
+    "home-lan":      "192.168.10.0/24",
+    "site2-lan":     "192.168.20.0/24",
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["laptop", "laptop-v6", "phone", "phone-v6"],
+      "dst": ["*:*", "autogroup:internet:*"],
+    },
+    {
+      "action": "accept",
+      "src": ["cloud-vps", "cloud-vps-v6"],
+      "dst": ["site2-server:22", "site2-server-v6:22"],
+    },
+    // Monitoring : cloud-vps (Hermes) may READ metrics pages only.
+    // 9100 = node_exporter, 8006 = Proxmox web/API (read-only token).
+    {
+      "action": "accept",
+      "src": ["cloud-vps", "cloud-vps-v6"],
+      "dst": ["site2-server:9100", "site2-server-v6:9100", "home-router:9100", "home-router-v6:9100", "home-lan:9100,8006"],
+    },
+  ],
+}

@@ -1,0 +1,15 @@
+vpn.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+
+cloud.example.com {
+	@outside not remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48 10.88.0.0/16
+	respond @outside "Nextcloud is only reachable over the VPN" 403
+	redir /.well-known/carddav /remote.php/dav 301
+	redir /.well-known/caldav /remote.php/dav 301
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 10GB
+	}
+	reverse_proxy 127.0.0.1:8081
+}
