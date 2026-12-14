@@ -37,7 +37,7 @@ flowchart LR
 | Data plane | Tailscale clients (WireGuard) | Direct P2P via UDP 41641, DERP relay only as fallback |
 | Routing | 2 subnet routers + 1 exit node | Both LANs reachable from anywhere; private browsing on public Wi-Fi |
 | Apps | Nextcloud 35, PostgreSQL 17, Redis 8 | Podman Quadlet pod, systemd-managed, `403` to anything outside the VPN |
-| Host | Oracle Linux 10 (aarch64) | SELinux enforcing, firewalld, key-only SSH, nightly security updates |
+| Host | Oracle Linux 10 (aarch64) | SELinux enforcing, firewalld, SSH over the VPN only, nightly security updates |
 | Cost guard | OCI quota policy | Blocks every non-free resource, so the account stays at $0 |
 
 ## Security design
@@ -74,7 +74,7 @@ The collector reports pending/security updates, reboot-required, failed systemd 
 | --- | --- |
 | Monthly cost | **$0** (Always Free + quota policy) |
 | Laptop to cloud VM latency | **20 ms direct** vs 218 ms through a relay (after opening UDP 41641) |
-| Public exposure of the VM | 22 (key-only), 80/443 (Caddy), UDP 41641 |
+| Public exposure of the VM | 80/443 (Caddy) and UDP 41641 only; SSH over the VPN, serial console as break-glass |
 | Nextcloud from the internet | `403`, reachable only over the VPN |
 
 ## Docs

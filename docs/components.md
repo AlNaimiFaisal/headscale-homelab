@@ -5,7 +5,7 @@ What each part does, why it is there, and how it is secured. Names and addresses
 ## Oracle Cloud VM (`cloud-vps`)
 - **Does:** the only machine with a public IP. Hosts the VPN control server, Caddy, Nextcloud and the AI agent.
 - **Spec:** Ampere A1 (Arm), 1 OCPU, 6 GB RAM, 100 GB boot volume, Oracle Linux 10. Always Free shapes, a quota policy blocks anything billable.
-- **Secured by:** SELinux enforcing, firewalld, key-only SSH, nightly `dnf-automatic` security updates (reboot only when needed, 03:00 local).
+- **Secured by:** SELinux enforcing, firewalld, SSH reachable only over the VPN (closed on the public IP and in the cloud security list; serial console for break-glass), key-only login, nightly `dnf-automatic` security updates (reboot only when needed, 03:00 local).
 - **Files:** [`oci/launch-retry.sh`](../oci/launch-retry.sh) creates it when the region has capacity.
 
 ## Headscale

@@ -31,11 +31,16 @@ Short records of what was chosen, what was rejected, and the trade-off accepted.
 - **Decision:** `dnf-automatic` applies security updates nightly and reboots only when needed, with a boot-volume backup taken before the first full upgrade.
 - **Trade-off:** a rare unattended reboot briefly interrupts Nextcloud and new VPN logins.
 
+### 8. Admin SSH over the VPN only
+- **Context:** key-only SSH on the public IP drew thousands of bot attempts a day and stayed exposed to unauthenticated OpenSSH flaws such as regreSSHion (CVE-2024-6387).
+- **Decision:** firewalld allows SSH only from the VPN ranges, and the cloud security list no longer allows port 22. The OCI serial console is the break-glass path when the VPN is down.
+- **How it was rolled out:** runtime-only firewall change with a 10-minute automatic revert, tested over the VPN and from outside, then made permanent.
+- **Trade-off:** if the VPN breaks, recovery goes through the slower serial console.
+
 ## Known gaps (accepted for now, planned)
 | Gap | Risk | Plan |
 | --- | --- | --- |
 | No automated backups yet | Losing the VM loses Headscale's keys and Nextcloud data | Database-consistent backups (SQLite backup, `pg_dump`, maintenance mode) to the second site |
-| SSH open on the public IP (key-only) | Exposed to an unauthenticated OpenSSH flaw | SSH over the VPN only, serial console as break-glass |
 | Phone has the same access as the laptop | A lost phone could reach every server | Limit the phone to app ports and the exit node |
 | Nextcloud and Headscale share one VM, no resource limits | A runaway Nextcloud job could starve the control plane | `MemoryMax=` / `CPUQuota=` on the Nextcloud units |
 | Agent reports leave the network | Versions and hostnames reach the LLM provider and Telegram | Accepted for a home lab; local inference is the alternative |
