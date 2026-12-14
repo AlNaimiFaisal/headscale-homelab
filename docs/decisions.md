@@ -1,0 +1,42 @@
+# Design decisions
+
+Short records of what was chosen, what was rejected, and the trade-off accepted.
+
+### 1. Headscale on a cloud VM, not port forwarding or Tailscale SaaS
+- **Context:** the home ISP uses carrier-grade NAT; nothing at home can accept inbound IPv4.
+- **Rejected:** port forwarding (impossible behind CGNAT); inbound IPv6 (exposes services directly, depends on the router's IPv6 firewall, fails on IPv4-only networks); Tailscale SaaS (works well, but a vendor holds the device list, keys metadata and access rules).
+- **Decision:** a self-hosted control server on a free cloud VM. Devices connect outbound; traffic stays peer-to-peer.
+- **Trade-off:** I run and patch the control plane myself. Traffic privacy is the same either way (WireGuard is end-to-end); what I gain is control of the metadata and no vendor lock-in.
+
+### 2. Least-privilege access rules, not the default allow-all
+- **Decision:** personal devices may reach everything; servers may not start connections to personal devices or to each other, except two narrow paths (backup SSH, metrics on 9100/8006).
+- **Why:** a compromised server or container should not be a stepping stone.
+
+### 3. A read-only AI agent: permissions, not prompts
+- **Rejected:** giving the agent SSH with "never change anything" in its instructions. A prompt injection from a web page or log line could override that.
+- **Decision:** the agent reads HTTP metrics pages over the VPN and holds no credentials. "No changes without my approval" is enforced by the absence of any write path.
+- **Trade-off:** it can diagnose but not fix. A planned next step adds an executor that runs only allow-listed Ansible actions after an approval tap that never passes through the agent.
+
+### 4. Metrics endpoints, not an SSH-based monitoring user
+- **Why:** an HTTP GET cannot run commands, so a compromised monitor can read metrics but cannot log in anywhere. A restricted SSH user would still be a login to attack.
+
+### 5. Podman Quadlet, not Docker Compose
+- **Why:** native to Oracle Linux/RHEL, works with SELinux enforcing, no root daemon, and each container is a normal systemd service (logs, restarts, ordering).
+
+### 6. Oracle Cloud Always Free, not a paid VPS
+- **Why:** $0 for an Arm VM with 6 GB RAM in my region. A quota policy blocks every billable resource.
+- **Trade-off:** capacity is scarce at launch (hence `launch-retry.sh`), and one VM runs both the control plane and apps.
+
+### 7. Automatic security updates on the public server
+- **Decision:** `dnf-automatic` applies security updates nightly and reboots only when needed, with a boot-volume backup taken before the first full upgrade.
+- **Trade-off:** a rare unattended reboot briefly interrupts Nextcloud and new VPN logins.
+
+## Known gaps (accepted for now, planned)
+| Gap | Risk | Plan |
+| --- | --- | --- |
+| No automated backups yet | Losing the VM loses Headscale's keys and Nextcloud data | Database-consistent backups (SQLite backup, `pg_dump`, maintenance mode) to the second site |
+| SSH open on the public IP (key-only) | Exposed to an unauthenticated OpenSSH flaw | SSH over the VPN only, serial console as break-glass |
+| Phone has the same access as the laptop | A lost phone could reach every server | Limit the phone to app ports and the exit node |
+| Nextcloud and Headscale share one VM, no resource limits | A runaway Nextcloud job could starve the control plane | `MemoryMax=` / `CPUQuota=` on the Nextcloud units |
+| Agent reports leave the network | Versions and hostnames reach the LLM provider and Telegram | Accepted for a home lab; local inference is the alternative |
+| Relay fallback uses public DERP servers | Dependency on an external relay (traffic stays encrypted) | Enable Headscale's embedded DERP |

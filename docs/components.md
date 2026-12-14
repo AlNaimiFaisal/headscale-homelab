@@ -1,0 +1,36 @@
+# Components
+
+What each part does, why it is there, and how it is secured. Names and addresses are placeholders.
+
+## Oracle Cloud VM (`cloud-vps`)
+- **Does:** the only machine with a public IP. Hosts the VPN control server, Caddy, Nextcloud and the AI agent.
+- **Spec:** Ampere A1 (Arm), 1 OCPU, 6 GB RAM, 100 GB boot volume, Oracle Linux 10. Always Free shapes, a quota policy blocks anything billable.
+- **Secured by:** SELinux enforcing, firewalld, key-only SSH, nightly `dnf-automatic` security updates (reboot only when needed, 03:00 local).
+- **Files:** [`oci/launch-retry.sh`](../oci/launch-retry.sh) creates it when the region has capacity.
+
+## Headscale
+- **Does:** the open-source Tailscale control server. Hands out VPN addresses, distributes WireGuard public keys, enforces the access rules. It never carries traffic.
+- **Secured by:** official release binary, hardened systemd unit, listens on localhost behind Caddy, access rules in [`policy.example.hujson`](../headscale/policy.example.hujson).
+- **Files:** [`headscale/setup.sh`](../headscale/setup.sh).
+
+## Tailscale clients
+- **Does:** WireGuard on every device. Connects outbound to Headscale, then straight to the other devices (UDP 41641), falling back to a relay only when a direct path fails.
+- **Roles:** laptop and phone (clients), `home-router` (Proxmox LXC, routes the home LAN), `site2-server` (RHEL, routes the second site's LAN), `cloud-vps` (exit node for safe browsing on public Wi-Fi).
+
+## Caddy
+- **Does:** the only public web entry. Automatic Let's Encrypt certificates, reverse proxy to Headscale and Nextcloud.
+- **Secured by:** the Nextcloud site answers `403` to any address outside the VPN ranges. See [`Caddyfile.example`](../headscale/Caddyfile.example).
+
+## Nextcloud
+- **Does:** private file sync, contacts and calendar.
+- **Runs as:** a Podman Quadlet pod (Nextcloud 35, PostgreSQL 17, Redis 8), each container a systemd service, plus a systemd timer for background jobs.
+- **Secured by:** reachable over the VPN only; split DNS points its name at the VM's VPN address. See [`nextcloud-setup.sh`](../nextcloud/nextcloud-setup.sh).
+
+## Monitoring
+- **Does:** each machine publishes a read-only metrics page: Prometheus `node_exporter` plus `node-status.sh`, a root-owned collector run every 10 minutes (updates, failed units, containers, failed SSH logins, certificate expiry, VPN devices, versions).
+- **Secured by:** listens on a VPN or LAN address only; the access rules let only `cloud-vps` reach port 9100. The exporter runs as an unprivileged user in a sandboxed unit.
+- **Files:** [`monitoring/`](../monitoring/).
+
+## Hermes (AI ops agent)
+- **Does:** open-source Hermes Agent, reachable on Telegram (locked to one user ID). Runs `fleet-status`, which reads every metrics page and reports problems first; researches updates in official sources; proposes changes with an ID, risk and exact commands.
+- **Secured by:** its own Linux user with no sudo and no SSH keys anywhere. It can read, it cannot change. Rules in [`SOUL.monitoring.md`](../hermes/SOUL.monitoring.md).

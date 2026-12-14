@@ -77,6 +77,11 @@ The collector reports pending/security updates, reboot-required, failed systemd 
 | Public exposure of the VM | 22 (key-only), 80/443 (Caddy), UDP 41641 |
 | Nextcloud from the internet | `403`, reachable only over the VPN |
 
+## Docs
+
+- [Components](docs/components.md): what each part does and how it is secured
+- [Design decisions](docs/decisions.md): why each choice was made, what was rejected, and the known gaps
+
 ## Repository
 
 ```
@@ -84,6 +89,7 @@ headscale/   setup.sh (Headscale + Caddy installer), policy.example.hujson, Cadd
 nextcloud/   nextcloud-setup.sh (Podman Quadlet pod, VPN-only Caddy site, split DNS)
 monitoring/  install-monitoring.sh, node-status.sh (read-only collector), fleet-status.py
 hermes/      SOUL.monitoring.md (agent rules: read-only, official sources, approval IDs)
+docs/        components.md, decisions.md
 oci/         launch-retry.sh (retries Always Free A1 launches until capacity frees up)
 ```
 
