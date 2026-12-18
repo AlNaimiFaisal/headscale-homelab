@@ -47,6 +47,12 @@ Short records of what was chosen, what was rejected, and the trade-off accepted.
 - **Decision:** its rules, scripts and configs are root-owned and immutable; a daily root-owned git snapshot records its skills, memories, rules and jobs; the weekly self-review is built from that diff and flags anything that touches changing systems.
 - **Why it is safe to let it learn:** a skill is only instructions. Its permissions (no sudo, no keys, read-only network rules) are enforced by the OS and the VPN, so no skill can widen them.
 
+### 11. Hermes Agent as the AI ops assistant
+- **Need:** an assistant that runs on my own server, works on a schedule, reaches me on my phone, learns, and cannot change anything on its own.
+- **Decision:** Hermes Agent (open source, self-hosted) as an unprivileged Linux user on the cloud VM: Telegram gateway locked to one user, built-in scheduler with script-only and monitor modes, self-written skills, and Claude through the official Claude Code plugin on an existing subscription.
+- **Rejected:** a chat assistant app (no access to machines, no schedules); a custom bot calling an AI API (memory, tools, scheduling and safety would all be hand-built); a hosted AIOps product (infrastructure data and access outside my control).
+- **Trade-off:** a young project that moves fast, so updates are researched before they are applied, and its own reports leave the network through the model provider and Telegram.
+
 ## Known gaps (accepted for now, planned)
 | Gap | Risk | Plan |
 | --- | --- | --- |
