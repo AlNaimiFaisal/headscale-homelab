@@ -1,0 +1,87 @@
+---
+# Keeps the VPN alive on the small cloud VM (1 CPU, 6 GB): Nextcloud and the AI agent get
+# capped shares; Headscale, Caddy and Tailscale get top CPU priority and are the last
+# processes the kernel kills when memory runs out.
+# Run: ansible-playbook resource-limits.yml --check --diff   then without --check
+- name: Resource limits on the cloud VM
+  hosts: cloud-vps
+  become: true
+  vars:
+    nextcloud_units: [nextcloud-pod, nextcloud-app, nextcloud-db, nextcloud-redis, nextcloud-cron]
+    critical_units: [headscale, caddy, tailscaled]
+    agent_uid: "{{ hermes_uid }}"
+
+  tasks:
+    - name: Folders for the drop-ins
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: "{{ (nextcloud_units + critical_units) | map('regex_replace', '^(.*)$', '/etc/systemd/system/\\1.service.d') | list
+                 + ['/etc/systemd/system/user-' ~ agent_uid ~ '.slice.d'] }}"
+
+    - name: Nextcloud slice (one budget for app, database, cache and cron)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/nextcloud.slice
+        content: |
+          # Managed by Ansible
+          [Unit]
+          Description=Nextcloud (capped so it cannot starve the VPN)
+
+          [Slice]
+          MemoryHigh=1800M
+          MemoryMax=2200M
+          CPUQuota=80%
+          CPUWeight=50
+          IOWeight=50
+        mode: "0644"
+      notify: [Reload systemd, Restart Nextcloud]
+
+    - name: Put every Nextcloud unit in that slice
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.service.d/50-slice.conf"
+        content: |
+          # Managed by Ansible
+          [Service]
+          Slice=nextcloud.slice
+        mode: "0644"
+      loop: "{{ nextcloud_units }}"
+      notify: [Reload systemd, Restart Nextcloud]
+
+    - name: Cap the AI agent (its user services run in its user slice)
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/user-{{ agent_uid }}.slice.d/50-limits.conf"
+        content: |
+          # Managed by Ansible
+          [Slice]
+          MemoryHigh=1200M
+          MemoryMax=1500M
+          CPUQuota=60%
+          CPUWeight=50
+        mode: "0644"
+      notify: Reload systemd
+
+    - name: Top priority for the VPN control plane (OOM score takes effect at the next start)
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.service.d/50-priority.conf"
+        content: |
+          # Managed by Ansible
+          [Service]
+          CPUWeight=500
+          IOWeight=500
+          OOMScoreAdjust=-900
+          MemoryLow=64M
+        mode: "0644"
+      loop: "{{ critical_units }}"
+      notify: Reload systemd
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Restart Nextcloud
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: restarted
+      loop: [nextcloud-pod, nextcloud-db, nextcloud-redis, nextcloud-app]

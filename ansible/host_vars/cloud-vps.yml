@@ -18,3 +18,4 @@ backup_excludes: [/var/lib/headscale/db.sqlite*, /home/hermes/.hermes/cache, /ho
 backup_pre: |
   python3 -c "import sqlite3; s=sqlite3.connect('file:/var/lib/headscale/db.sqlite?mode=ro', uri=True); d=sqlite3.connect('$DUMPS/headscale.sqlite'); s.backup(d); d.close()"
   podman exec nextcloud-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$DUMPS/nextcloud.sql"
+hermes_uid: 1001

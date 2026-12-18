@@ -62,13 +62,19 @@ Short records of what was chosen, what was rejected, and the trade-off accepted.
 - **Chosen:** the metrics hub on the machine with the most RAM (30 GB), VPN-only.
 - **Why:** the free cloud VM already carries Headscale, Nextcloud and the agent in 6 GB; the agent keeps reading live metrics pages, Prometheus adds history.
 
+### 14. Capped apps, protected control plane
+- **Chosen:** Nextcloud in its own systemd slice (1.8 GB soft / 2.2 GB hard, 80% CPU) and the agent's user slice capped (1.5 GB, 60% CPU); Headscale, Caddy and Tailscale get high CPU weight and an OOM score of -900 ([`resource-limits.yml`](../ansible/resource-limits.yml)).
+- **Why:** one 1-CPU / 6 GB VM runs the VPN and the apps; a runaway upload or agent task must never take the VPN down.
+
+### 15. An outside watcher with its own bot
+- **Chosen:** a 2-minute check from the home hypervisor (public `/health` and the VPN path) that alerts through a separate Telegram bot ([`oracle-watch.yml`](../ansible/oracle-watch.yml)).
+- **Why:** the agent lives on the VM it would need to report; a separate bot keeps alerts working when the agent, its token or the VM is gone. A home internet outage is detected and not reported as a cloud outage.
+
 ## Known gaps (accepted for now, planned)
 | Gap | Risk | Plan |
 | --- | --- | --- |
 | Backup cleanup is manual | Repositories grow if the monthly prune is skipped | A reminder in the agent's weekly review |
 | The Proxmox host reaches the VPN through the subnet-router container | Its backups stop if that container's address changes | DHCP reservation for the container |
 | Phone has the same access as the laptop | A lost phone could reach every server | Limit the phone to app ports and the exit node |
-| Nextcloud and Headscale share one VM, no resource limits | A runaway Nextcloud job could starve the control plane | `MemoryMax=` / `CPUQuota=` on the Nextcloud units |
-| The agent runs on the cloud VM, so it cannot report the VM itself being down | An outage of the VM goes unnoticed until the owner looks | A small outside watcher at home pings the VM and alerts on Telegram |
 | Agent reports leave the network | Versions and hostnames reach the LLM provider and Telegram | Accepted for a home lab; local inference is the alternative |
 | Relay fallback uses public DERP servers | Dependency on an external relay (traffic stays encrypted) | Enable Headscale's embedded DERP |

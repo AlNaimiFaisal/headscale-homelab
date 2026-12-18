@@ -1,0 +1,127 @@
+---
+# Outside watcher: the AI agent lives on the cloud VM, so it cannot report the VM itself
+# being down. This runs on the home Proxmox host every 2 minutes and alerts on Telegram
+# through its OWN bot (not the agent's), so it works even when the agent is gone.
+# Checks: 1) public  https://<vpn host>/health  (internet -> Caddy -> Headscale)
+#         2) VPN     the cloud VM's backup port over the VPN (home -> VPN -> VM)
+# Alert after 2 failed rounds in a row, a reminder every 2 h, and one message on recovery.
+# Bot token: put it in credentials/watch-bot-token (see the Automation doc); without it the
+# watcher still runs and logs to the journal.
+- name: Cloud VM down watcher (home side)
+  hosts: home-hypervisor
+  become: true
+  vars:
+    watch_public_url: "https://vpn.example.com/health"
+    watch_vpn_url: "http://100.64.0.3:8000/"
+    token_file: "{{ playbook_dir }}/credentials/watch-bot-token"
+
+  tasks:
+    - name: Settings folder (root only)
+      ansible.builtin.file:
+        path: /etc/oracle-watch
+        state: directory
+        mode: "0700"
+
+    - name: Telegram settings (token from the Ansible machine, never shown)
+      ansible.builtin.copy:
+        dest: /etc/oracle-watch/telegram.env
+        content: |
+          TG_TOKEN={{ lookup('ansible.builtin.file', token_file, errors='ignore') | default('', true) }}
+          TG_CHAT={{ lookup('ansible.builtin.file', playbook_dir ~ '/credentials/telegram-chat-id') }}
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    - name: Watcher script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/oracle-watch
+        mode: "0700"
+        content: |
+          #!/bin/bash
+          # Managed by Ansible. Checks the cloud VM from home; alerts via Telegram.
+          set -u
+          export TZ=UTC
+          . /etc/oracle-watch/telegram.env
+          STATE=/var/lib/oracle-watch; mkdir -p $STATE
+          FAILS=$(cat $STATE/fails 2>/dev/null || echo 0)
+          DOWN_SINCE=$(cat $STATE/down_since 2>/dev/null || echo "")
+          LAST_ALERT=$(cat $STATE/last_alert 2>/dev/null || echo 0)
+          now=$(date +%s)
+
+          send() {  # $1 = text; returns 1 if it could not be sent
+            [ -n "${TG_TOKEN:-}" ] || { echo "no bot token, not sent: $1"; return 1; }
+            curl -fsS -m 15 -o /dev/null "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1" || return 1
+          }
+
+          problems=""
+          pub=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ watch_public_url }}")
+          [ "$pub" = 200 ] || problems+="public Headscale check failed (HTTP $pub); "
+          vpn=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ watch_vpn_url }}")
+          [ "$vpn" != 000 ] || problems+="no answer over the VPN; "
+
+          if [ -z "$problems" ]; then
+            if [ -n "$DOWN_SINCE" ]; then
+              mins=$(( (now - DOWN_SINCE) / 60 ))
+              send "🟢 Cloud VM is back (down about ${mins} min). Headscale and the VPN answer again." && rm -f $STATE/down_since $STATE/last_alert
+            fi
+            echo 0 > $STATE/fails
+            exit 0
+          fi
+
+          # one quick internet check, so a home outage is not reported as a cloud outage
+          if ! curl -s -m 10 -o /dev/null https://api.telegram.org; then
+            echo "home internet looks down, skipping this round: $problems"; exit 0
+          fi
+
+          FAILS=$((FAILS + 1)); echo $FAILS > $STATE/fails
+          echo "round $FAILS failed: $problems"
+          [ "$FAILS" -ge 2 ] || exit 0
+          [ -n "$DOWN_SINCE" ] || { DOWN_SINCE=$now; echo $now > $STATE/down_since; }
+          if [ "$LAST_ALERT" = 0 ] || [ $(( now - LAST_ALERT )) -ge 7200 ]; then
+            since=$(date -d @$DOWN_SINCE '+%H:%M')
+            send "🔴 Cloud VM problem since ${since}: ${problems}Hermes cannot alert you while this lasts. Check: Oracle console, then ssh opc@100.64.0.3." \
+              && echo $now > $STATE/last_alert
+          fi
+          exit 0
+
+    - name: Service and 2-minute timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.body }}"
+        mode: "0644"
+      loop:
+        - name: oracle-watch.service
+          body: |
+            # Managed by Ansible
+            [Unit]
+            Description=Check the cloud VM from home
+            Wants=network-online.target
+            After=network-online.target tailnet-route.service
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/oracle-watch
+        - name: oracle-watch.timer
+          body: |
+            # Managed by Ansible
+            [Unit]
+            Description=Check the cloud VM every 2 minutes
+            [Timer]
+            OnBootSec=2min
+            OnUnitActiveSec=2min
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: units
+
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: units is changed
+
+    - name: Timer running
+      ansible.builtin.systemd_service:
+        name: oracle-watch.timer
+        enabled: true
+        state: started
