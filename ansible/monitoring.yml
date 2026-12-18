@@ -1,0 +1,12 @@
+---
+# Metrics agents everywhere, Prometheus + Grafana on the hub.
+# Run: ansible-playbook monitoring.yml --check --diff -K   then without --check
+- name: Metrics page on every machine
+  hosts: monitored
+  become: true
+  roles: [node_exporter]
+
+- name: Prometheus and Grafana hub
+  hosts: monitoring_hub
+  become: true
+  roles: [prometheus_grafana]

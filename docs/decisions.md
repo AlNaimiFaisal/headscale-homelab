@@ -53,10 +53,20 @@ Short records of what was chosen, what was rejected, and the trade-off accepted.
 - **Rejected:** a chat assistant app (no access to machines, no schedules); a custom bot calling an AI API (memory, tools, scheduling and safety would all be hand-built); a hosted AIOps product (infrastructure data and access outside my control).
 - **Trade-off:** a young project that moves fast, so updates are researched before they are applied, and its own reports leave the network through the model provider and Telegram.
 
+### 12. Append-only backups, keys kept off the backup servers
+- **Chosen:** restic pushing to rest-server in append-only mode, each site backing up the other.
+- **Rejected:** rsync copies (no history, no encryption) and backup servers that prune on their own (they would need every encryption key).
+- **Why:** a compromised machine can add snapshots but cannot delete its history, and a stolen backup server cannot read anything. The cost is a monthly prune run from the laptop.
+
+### 13. Prometheus and Grafana on the site-2 server, not the cloud VM
+- **Chosen:** the metrics hub on the machine with the most RAM (30 GB), VPN-only.
+- **Why:** the free cloud VM already carries Headscale, Nextcloud and the agent in 6 GB; the agent keeps reading live metrics pages, Prometheus adds history.
+
 ## Known gaps (accepted for now, planned)
 | Gap | Risk | Plan |
 | --- | --- | --- |
-| No automated backups yet | Losing the VM loses Headscale's keys and Nextcloud data | Database-consistent backups (SQLite backup, `pg_dump`, maintenance mode) to the second site |
+| Backup cleanup is manual | Repositories grow if the monthly prune is skipped | A reminder in the agent's weekly review |
+| The Proxmox host reaches the VPN through the subnet-router container | Its backups stop if that container's address changes | DHCP reservation for the container |
 | Phone has the same access as the laptop | A lost phone could reach every server | Limit the phone to app ports and the exit node |
 | Nextcloud and Headscale share one VM, no resource limits | A runaway Nextcloud job could starve the control plane | `MemoryMax=` / `CPUQuota=` on the Nextcloud units |
 | The agent runs on the cloud VM, so it cannot report the VM itself being down | An outage of the VM goes unnoticed until the owner looks | A small outside watcher at home pings the VM and alerts on Telegram |

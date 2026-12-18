@@ -1,0 +1,10 @@
+ne_listen: "100.64.0.5:9100"
+ne_scrape: "100.64.0.5:9100"
+ne_allow_from: "100.64.0.3"   # Hermes; Prometheus runs on this machine
+ne_services: "sshd tailscaled firewalld dnf-automatic.timer prometheus grafana"
+
+# --- backups ---
+backup_targets: [cloud-vps]
+backup_allow_from: ["100.64.0.3", "192.168.10.20"]   # Oracle, Proxmox host
+backup_paths: [/etc, /root, /home, /srv/grafana, /srv/prometheus/config, /usr/local/libexec, /usr/local/bin]
+backup_excludes: [/srv/restic, /home/*/.cache]

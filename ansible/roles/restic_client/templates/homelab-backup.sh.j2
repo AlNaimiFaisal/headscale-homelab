@@ -1,0 +1,70 @@
+#!/bin/bash
+# Managed by Ansible. Nightly restic backup of {{ inventory_hostname }} to: {{ backup_targets | join(' ') }}
+# Results go to the metrics page (homelab_backup_*), so Prometheus and Hermes can see a failed or stale backup.
+set -uo pipefail
+export TZ=UTC
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+DUMPS=/var/backups/homelab-dumps
+PROM=/var/lib/node_exporter/textfile/backup.prom
+umask 077
+log() { echo "$(date '+%F %T') $*"; }
+
+# 1. consistent copies of live databases
+rm -rf "${DUMPS:?}"/*
+log "dumps start"
+{% if backup_pre is defined %}
+if ! (
+  set -e
+{{ backup_pre | indent(2, true) }}
+); then log "ERROR: dump step failed"; DUMP_FAIL=1; fi
+{% endif %}
+log "dumps done: $(du -sh $DUMPS | cut -f1)"
+
+# 2. back up to every server; one failure does not stop the others
+METRICS=""
+declare -A ADDR=({% for t in backup_targets %}[{{ t }}]="{{ backup_server_addr[t] }}" {% endfor %})
+for T in {{ backup_targets | join(' ') }}; do
+  # skip quickly if the server does not answer (restic itself would retry for a long time)
+  code=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "http://${ADDR[$T]}/")
+  if [ "$code" = 000 ]; then
+    log "unreachable: $T (${ADDR[$T]})"; rc=1
+  else
+  ( set -a; . /etc/restic/$T.env; set +a
+    restic cat config >/dev/null 2>&1 || restic init
+    restic backup --one-file-system --tag nightly --host {{ inventory_hostname }} \
+{% for e in backup_excludes %}
+      --exclude '{{ e }}' \
+{% endfor %}
+      {{ backup_paths | join(' ') }}
+    rc=$?
+    # 0 = ok, 3 = finished but some files could not be read
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit $rc
+    [ "$(date +%u)" = 7 ] && restic check
+    exit 0
+  )
+  rc=$?
+  fi
+  if [ $rc = 0 ]; then
+    log "OK -> $T"; ok=1
+    METRICS+="homelab_backup_last_success_timestamp_seconds{target=\"$T\"} $(date +%s)\n"
+  else
+    log "FAILED -> $T (exit $rc)"; ok=0
+    old=$(grep "last_success_timestamp_seconds{target=\"$T\"}" "$PROM" 2>/dev/null | awk '{print $2}')
+    [ -n "$old" ] && METRICS+="homelab_backup_last_success_timestamp_seconds{target=\"$T\"} $old\n"
+  fi
+  METRICS+="homelab_backup_last_run_ok{target=\"$T\"} $ok\n"
+done
+rm -rf "${DUMPS:?}"/*
+
+if [ -d "$(dirname $PROM)" ]; then
+  { echo "# HELP homelab_backup_last_success_timestamp_seconds Last successful backup per target"
+    echo "# TYPE homelab_backup_last_success_timestamp_seconds gauge"
+    echo "# HELP homelab_backup_last_run_ok 1 if the last backup run to this target worked"
+    echo "# TYPE homelab_backup_last_run_ok gauge"
+    printf "%b" "$METRICS"
+    echo "homelab_backup_dump_ok $([ -z "${DUMP_FAIL:-}" ] && echo 1 || echo 0)"
+  } > "$PROM.tmp" && chmod 644 "$PROM.tmp" && mv "$PROM.tmp" "$PROM"
+fi
+grep -q "last_run_ok{.*} 0" "$PROM" 2>/dev/null && exit 1
+[ -z "${DUMP_FAIL:-}" ] || exit 1
+exit 0

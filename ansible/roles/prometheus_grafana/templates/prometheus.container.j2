@@ -1,0 +1,20 @@
+# Managed by Ansible
+[Unit]
+Description=Prometheus (metrics history, VPN-only)
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Container]
+Image=docker.io/prom/prometheus:{{ prometheus_version }}
+ContainerName=prometheus
+Network=host
+Volume=/srv/prometheus/config:/etc/prometheus:Z,ro
+Volume=/srv/prometheus/data:/prometheus:Z
+Exec=--config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time={{ prometheus_retention }} --web.listen-address={{ prom_listen }}
+
+[Service]
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

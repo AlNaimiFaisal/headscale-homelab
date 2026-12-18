@@ -1,0 +1,5 @@
+prometheus_version: v3.17.0
+grafana_version: 13.4.0
+prometheus_retention: 90d
+prom_listen: "100.64.0.5:9091"   # Cockpit already uses 9090 on this host
+grafana_addr: "100.64.0.5"

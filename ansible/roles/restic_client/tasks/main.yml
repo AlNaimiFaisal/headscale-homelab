@@ -1,0 +1,104 @@
+# restic client: nightly encrypted backup to every server in backup_targets.
+- name: Pick the download for this CPU
+  ansible.builtin.set_fact:
+    rc_arch: "{{ 'arm64' if ansible_facts['architecture'] in ['aarch64', 'arm64'] else 'amd64' }}"
+
+- name: Installed version
+  ansible.builtin.command: /usr/local/bin/restic version
+  register: rc_have
+  changed_when: false
+  failed_when: false
+
+- name: Download and verify restic (official release, SHA-256 checked)
+  when: ("restic " ~ restic_version) not in rc_have.stdout | default('') and not ansible_check_mode
+  block:
+    - name: Checksum list
+      ansible.builtin.uri:
+        url: "https://github.com/restic/restic/releases/download/v{{ restic_version }}/SHA256SUMS"
+        return_content: true
+        timeout: 60
+      register: rc_sums
+      retries: 5
+      delay: 10
+      until: rc_sums is succeeded
+
+    - name: Download
+      ansible.builtin.get_url:
+        url: "https://github.com/restic/restic/releases/download/v{{ restic_version }}/restic_{{ restic_version }}_linux_{{ rc_arch }}.bz2"
+        dest: /tmp/restic.bz2
+        checksum: "sha256:{{ rc_sums.content | regex_search('([0-9a-f]{64})\\s+restic_' ~ restic_version ~ '_linux_' ~ rc_arch ~ '.bz2', '\\1') | first }}"
+        mode: "0600"
+        timeout: 120
+      register: dl
+      retries: 5
+      delay: 10
+      until: dl is succeeded
+
+    - name: Install binary
+      ansible.builtin.shell:
+        cmd: bunzip2 -c /tmp/restic.bz2 > /usr/local/bin/restic && chmod 755 /usr/local/bin/restic && rm -f /tmp/restic.bz2
+
+- name: Config folder (root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: [/etc/restic, /var/backups/homelab-dumps]
+
+- name: Encryption key for this machine's backups (generated on the Ansible machine; keep a copy in a password manager)
+  ansible.builtin.copy:
+    dest: /etc/restic/repo-password
+    content: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/' ~ inventory_hostname ~ '-repo-password', chars=['ascii_letters', 'digits'], length=40) }}"
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: One connection file per backup server
+  ansible.builtin.copy:
+    dest: "/etc/restic/{{ item }}.env"
+    content: |
+      RESTIC_REPOSITORY=rest:http://{{ inventory_hostname }}:{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/' ~ inventory_hostname ~ '-at-' ~ item ~ '-http', chars=['ascii_letters', 'digits'], length=32) }}@{{ backup_server_addr[item] }}/{{ inventory_hostname }}/
+      RESTIC_PASSWORD_FILE=/etc/restic/repo-password
+      RESTIC_CACHE_DIR=/var/cache/restic
+    mode: "0600"
+  loop: "{{ backup_targets }}"
+  no_log: true
+  diff: false
+
+- name: Backup script
+  ansible.builtin.template:
+    src: homelab-backup.sh.j2
+    dest: /usr/local/sbin/homelab-backup
+    mode: "0700"
+
+- name: Route VPN addresses through the subnet router (hosts that are not on the VPN themselves)
+  ansible.builtin.template:
+    src: tailnet-route.service.j2
+    dest: /etc/systemd/system/tailnet-route.service
+    mode: "0644"
+  when: tailnet_gateway is defined
+  notify: [Reload systemd, Restart tailnet-route]
+
+- name: Backup service and 02:00 timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [homelab-backup.service, homelab-backup.timer]
+  notify: Reload systemd
+
+- name: Apply now
+  ansible.builtin.meta: flush_handlers
+
+- name: Route enabled at boot
+  ansible.builtin.systemd_service:
+    name: tailnet-route
+    enabled: true
+    state: started
+  when: tailnet_gateway is defined
+
+- name: Timer enabled
+  ansible.builtin.systemd_service:
+    name: homelab-backup.timer
+    enabled: true
+    state: started

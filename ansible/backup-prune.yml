@@ -1,0 +1,35 @@
+---
+# Delete old snapshots and free space (the backup servers are append-only, so clients cannot).
+# Keeps 7 daily, 4 weekly, 6 monthly. Run about once a month:
+#   ansible-playbook backup-prune.yml -K
+# Preview only:  ansible-playbook backup-prune.yml -K -e dry_run=true
+- name: Prune old backups on each backup server
+  hosts: backup_servers
+  become: true
+  become_user: rest-server
+  vars:
+    dry_run: false
+  tasks:
+    - name: Forget old snapshots and prune (per client repository stored here)
+      ansible.builtin.command:
+        cmd: >-
+          /usr/local/bin/restic -r /srv/restic/{{ item }} --no-cache forget
+          --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
+          {{ '--dry-run' if dry_run | bool else '' }}
+      environment:
+        RESTIC_PASSWORD: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/credentials/' ~ item ~ '-repo-password', errors='ignore') }}"
+      loop: "{{ groups['backup_clients'] }}"
+      when:
+        - inventory_hostname in hostvars[item].backup_targets | default([])
+        - (playbook_dir ~ '/credentials/' ~ item ~ '-repo-password') is file
+      register: prune
+      changed_when: "'removing' in prune.stdout or 'remove ' in prune.stdout"
+      no_log: true
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ item.item }}: {{ item.stdout_lines | default([]) | select('search', 'snapshots|keep|remove|freed|total prune') | list }}"
+      loop: "{{ prune.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stdout is defined

@@ -1,0 +1,13 @@
+---
+# Nightly restic backups at 02:00:
+#   cloud-vps -> site2-server      home-hypervisor -> site2-server + cloud-vps      site2-server -> cloud-vps
+# Run: ansible-playbook backups.yml --check --diff -K   then without --check
+- name: Backup servers (append-only rest-server)
+  hosts: backup_servers
+  become: true
+  roles: [restic_server]
+
+- name: Backup clients
+  hosts: backup_clients
+  become: true
+  roles: [restic_client]

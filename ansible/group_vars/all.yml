@@ -1,0 +1,7 @@
+restic_version: 0.20.0
+rest_server_version: 0.15.0
+backup_time: "02:00"
+# where each backup server listens (VPN address) and who may connect
+backup_server_addr:
+  cloud-vps: "100.64.0.3:8000"
+  site2-server: "100.64.0.5:8000"

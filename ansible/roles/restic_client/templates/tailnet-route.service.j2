@@ -1,0 +1,14 @@
+# Managed by Ansible - VPN (100.64.0.0/10) is reached through the subnet router container
+[Unit]
+Description=Route to the VPN through {{ tailnet_gateway }}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/ip route replace 100.64.0.0/10 via {{ tailnet_gateway }}
+ExecStop=/sbin/ip route del 100.64.0.0/10 via {{ tailnet_gateway }}
+
+[Install]
+WantedBy=multi-user.target

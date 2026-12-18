@@ -49,11 +49,14 @@ flowchart LR
   | Laptop, phone | All devices, both LANs, exit node | ✅ |
   | Cloud VM | Site-2 server SSH (backups) | ✅ |
   | Cloud VM | Metrics pages only, ports 9100 / 8006 | ✅ |
+  | Site-2 server | Metrics pages only, port 9100 (Prometheus) | ✅ |
+  | Cloud VM, site-2 server, hypervisor | Backup servers only, port 8000 (append-only restic) | ✅ |
   | Any server | Anything else | ❌ |
 
 - **Nothing exposed at home:** no port forwarding; sites connect outbound only.
 - **VPN-only apps:** Nextcloud answers `403` on the public IP ([Caddyfile](headscale/Caddyfile.example)).
-- **Patch hygiene:** full upgrade with a boot-volume backup first, then `dnf-automatic` security updates nightly with reboot only when needed.
+- **Patch hygiene:** full upgrade with a boot-volume backup first, then nightly security updates from Ansible: `dnf-automatic` on RHEL (reboot only when needed), `unattended-upgrades` on the Proxmox host (Debian packages only, never an automatic reboot).
+- **Backups that ransomware cannot erase:** nightly encrypted restic backups at 02:00 to an **append-only** rest-server on the other site; clients can add snapshots but never delete them, and the backup servers never hold the encryption keys.
 
 ## Read-only monitoring and an AI agent with an approval gate
 
@@ -101,6 +104,8 @@ flowchart LR
 | Laptop to cloud VM latency | **20 ms direct** vs 218 ms through a relay (after opening UDP 41641) |
 | Public exposure of the VM | 80/443 (Caddy) and UDP 41641 only; SSH over the VPN, serial console as break-glass |
 | Nextcloud from the internet | `403`, reachable only over the VPN |
+| Backups | 3 machines, 4 nightly copies across 2 sites; restore tested, delete refused by the server |
+| Configuration | 4 Ansible playbooks, 4 roles; every rerun reports `changed=0` |
 
 ## Docs
 
@@ -113,7 +118,8 @@ flowchart LR
 headscale/   setup.sh (Headscale + Caddy installer), policy.example.hujson, Caddyfile.example
 nextcloud/   nextcloud-setup.sh (Podman Quadlet pod, VPN-only Caddy site, split DNS)
 monitoring/  install-monitoring.sh, node-status.sh (read-only collector), fleet-status.py
-ansible/     auto-updates.yml (security updates on every RHEL-family server), inventory.example.ini
+ansible/     auto-updates.yml (RHEL + Debian/Proxmox), monitoring.yml (node_exporter + Prometheus/Grafana),
+             backups.yml + backup-prune.yml (restic), roles/, host_vars/, group_vars/, inventory.example.ini
 hermes/      SOUL.monitoring.md + SOUL.jobs.md (agent rules), jobs/ (watch scripts, prompts, audit, create-jobs.sh)
 docs/        components.md, decisions.md
 oci/         launch-retry.sh (retries Always Free A1 launches until capacity frees up)
@@ -128,7 +134,9 @@ oci/         launch-retry.sh (retries Always Free A1 launches until capacity fre
 5. Optional: `sudo bash monitoring/install-monitoring.sh --listen <vpn-ip>:9100 --allow-from <monitor-vpn-ip>` on each machine.
 6. Optional: copy `hermes/jobs/*.py` to the agent's `~/.hermes/scripts/` (root-owned), install `hermes-audit.sh` with a daily timer, then `CHAT=<telegram-id> bash hermes/jobs/create-jobs.sh` as the agent user.
 
-7. Automatic security updates everywhere: `cd ansible && cp inventory.example.ini inventory.ini`, edit it, then `ansible-playbook auto-updates.yml --check --diff -K` and the same without `--check`.
+7. Automatic security updates everywhere: `cd ansible && cp inventory.example.ini inventory.ini`, edit it and `host_vars/`, then `ansible-playbook auto-updates.yml --check --diff -K` and the same without `--check`.
+8. Metrics history and dashboards: `ansible-playbook monitoring.yml -K` (Grafana on the hub, port 3000, VPN-only; import dashboard 1860).
+9. Nightly backups: `ansible-playbook backups.yml -K`; once a month `ansible-playbook backup-prune.yml -K`. Passwords are generated into `ansible/credentials/` (git-ignored): copy them to a password manager.
 
 Names, IPs and domains in this repo are placeholders.
 

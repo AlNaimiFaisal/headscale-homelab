@@ -1,0 +1,50 @@
+# Installs node_exporter + the read-only status collector with the tested installer script.
+# The installer runs only when the scripts or this host's options change (idempotent).
+- name: Folder for the installer
+  ansible.builtin.file:
+    path: /usr/local/src/homelab-monitoring
+    state: directory
+    mode: "0755"
+
+- name: Copy installer and collector
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../monitoring/{{ item }}"
+    dest: "/usr/local/src/homelab-monitoring/{{ item }}"
+    mode: "0755"
+  loop: [install-monitoring.sh, node-status.sh]
+  register: ne_files
+
+- name: Build the installer options for this host
+  ansible.builtin.set_fact:
+    ne_args: >-
+      --listen {{ ne_listen }}
+      {% if ne_allow_from is defined %}--allow-from {{ ne_allow_from }}{% endif %}
+      --services "{{ ne_services | default('') }}"
+      {% if ne_tls_hosts is defined %}--tls-hosts "{{ ne_tls_hosts }}"{% endif %}
+      {% if ne_headscale | default(false) %}--headscale{% endif %}
+      {% if ne_nextcloud is defined %}--nextcloud {{ ne_nextcloud }}{% endif %}
+
+- name: Remember the options used (a change re-runs the installer)
+  ansible.builtin.copy:
+    dest: /etc/node-status.ansible-args
+    content: "{{ ne_args }}\n"
+    mode: "0644"
+  register: ne_stamp
+
+- name: Is node_exporter installed?
+  ansible.builtin.stat:
+    path: /usr/local/bin/node_exporter
+  register: ne_bin
+
+- name: Run the installer
+  ansible.builtin.command:
+    cmd: "bash install-monitoring.sh {{ ne_args }}"
+    chdir: /usr/local/src/homelab-monitoring
+  when: (ne_files.changed or ne_stamp.changed or not ne_bin.stat.exists) and not ansible_check_mode
+  register: ne_run
+  changed_when: true
+
+- name: Installer result
+  ansible.builtin.debug:
+    msg: "{{ ne_run.stdout_lines | default([]) | select('search', 'metrics published|firewalld|active') | list }}"
+  when: ne_run is changed

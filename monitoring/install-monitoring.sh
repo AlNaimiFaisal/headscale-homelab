@@ -9,7 +9,8 @@
 #   bash install-monitoring.sh --listen 100.64.0.5:9100 --allow-from 100.64.0.3
 #   bash install-monitoring.sh --listen 192.168.10.10:9100 --allow-from 192.168.10.0/24
 # Options:
-#   --listen ADDR:PORT    where the metrics page listens (use the VPN or LAN address, never 0.0.0.0)
+#   --listen ADDR:PORT    where the metrics page listens (use the VPN or LAN address, never 0.0.0.0);
+#                         several addresses comma-separated, e.g. 127.0.0.1:9100,100.64.0.3:9100
 #   --allow-from CIDR     open the port in firewalld only for this source (skipped without firewalld)
 #   --services "a b"      systemd units to report as up/down
 #   --tls-hosts "x y"     HTTPS names served on this host (certificate days left)
@@ -37,6 +38,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 case "$(uname -m)" in aarch64|arm64) ARCH=arm64;; x86_64) ARCH=amd64;; *) echo "unsupported arch"; exit 1;; esac
 NAME="node_exporter-${VERSION}.linux-${ARCH}"
 BASE="https://github.com/prometheus/node_exporter/releases/download/v${VERSION}"
+LISTEN_FLAGS=""; for a in ${LISTEN//,/ }; do LISTEN_FLAGS="$LISTEN_FLAGS --web.listen-address=$a"; done
+FIRST="${LISTEN%%,*}"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 echo "== downloading node_exporter $VERSION ($ARCH)"
 curl -fsSL -o "$W/$NAME.tar.gz" "$BASE/$NAME.tar.gz"
@@ -74,7 +77,7 @@ After=$AFTER
 [Service]
 User=node_exporter
 Group=node_exporter
-ExecStart=/usr/local/bin/node_exporter --web.listen-address=$LISTEN \\
+ExecStart=/usr/local/bin/node_exporter$LISTEN_FLAGS \\
   --collector.textfile.directory=/var/lib/node_exporter/textfile \\
   --no-collector.wifi --no-collector.infiniband --no-collector.nfs --no-collector.nfsd
 Restart=always
@@ -122,10 +125,11 @@ EOF
 
 systemctl daemon-reload
 systemctl enable --now node_exporter.service node-status.timer
+systemctl restart node_exporter.service   # pick up a changed unit on re-runs
 systemctl start node-status.service || true
 
 if [ -n "$ALLOW" ] && command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-  PORT="${LISTEN##*:}"
+  PORT="${FIRST##*:}"
   RULE="rule family=ipv4 source address=$ALLOW port port=$PORT protocol=tcp accept"
   firewall-cmd --permanent --add-rich-rule="$RULE" >/dev/null
   firewall-cmd --reload >/dev/null
@@ -135,4 +139,4 @@ fi
 sleep 3
 echo "== check"
 systemctl is-active node_exporter.service
-curl -fsS "http://$LISTEN/metrics" | grep -cE '^node_status_' | sed 's/^/node_status metrics published: /'
+curl -fsS "http://$FIRST/metrics" | grep -cE '^node_status_' | sed 's/^/node_status metrics published: /'

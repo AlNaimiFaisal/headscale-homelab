@@ -1,0 +1,12 @@
+# Managed by Ansible
+[Unit]
+Description=Nightly restic backup to {{ backup_targets | join(', ') }}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-backup
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=4h

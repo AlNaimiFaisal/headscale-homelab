@@ -173,6 +173,19 @@ def check(name, rows, known):
     if one(rows, "node_status_nextcloud_needs_db_upgrade") == 1:
         add("WARN", "Nextcloud needs a database upgrade")
 
+    # backups (homelab-backup writes these after every nightly run)
+    for l, v in every(rows, "homelab_backup_last_run_ok"):
+        if v == 0:
+            add("WARN", f"last backup to {l.get('target')} FAILED")
+    for l, v in every(rows, "homelab_backup_last_success_timestamp_seconds"):
+        age_h = (now - v) / 3600
+        if age_h > 72:
+            add("CRITICAL", f"no successful backup to {l.get('target')} for {int(age_h)} h")
+        elif age_h > 26:
+            add("WARN", f"backup to {l.get('target')} is {int(age_h)} h old")
+    if one(rows, "homelab_backup_dump_ok") == 0:
+        add("WARN", "backup database dump step failed")
+
     vers = {l.get("component"): l.get("version") for l, _ in every(rows, "node_status_version")}
     return p, info, vers, ctrs, guests, devs
 

@@ -1,0 +1,9 @@
+# Managed by Ansible
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://{{ prom_listen }}
+    isDefault: true

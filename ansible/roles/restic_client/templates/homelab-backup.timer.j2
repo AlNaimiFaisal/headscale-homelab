@@ -1,0 +1,11 @@
+# Managed by Ansible
+[Unit]
+Description=Nightly backup
+
+[Timer]
+OnCalendar=*-*-* {{ backup_time }} UTC
+Persistent=true
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

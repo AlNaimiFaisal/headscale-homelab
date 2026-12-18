@@ -1,0 +1,119 @@
+# rest-server: receives restic backups over the VPN. Append-only: clients can add
+# snapshots but never delete or overwrite them. Private repos: each client only sees its own.
+- name: Pick the download for this CPU
+  ansible.builtin.set_fact:
+    rs_arch: "{{ 'arm64' if ansible_facts['architecture'] in ['aarch64', 'arm64'] else 'amd64' }}"
+
+- name: htpasswd tool (bcrypt password hashes)
+  ansible.builtin.package:
+    name: httpd-tools
+    state: present
+
+- name: Service user
+  ansible.builtin.user:
+    name: rest-server
+    system: true
+    shell: /sbin/nologin
+    home: /srv/restic
+    create_home: false
+
+- name: Folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0700"
+  loop:
+    - { path: /srv/restic, owner: rest-server }
+    - { path: /etc/rest-server, owner: rest-server }
+
+- name: Installed version
+  ansible.builtin.command: /usr/local/bin/rest-server --version
+  register: rs_have
+  changed_when: false
+  failed_when: false
+
+- name: Download and verify rest-server (official release, SHA-256 checked)
+  when: rest_server_version not in rs_have.stdout | default('') and not ansible_check_mode
+  block:
+    - name: Checksum list
+      ansible.builtin.uri:
+        url: "https://github.com/restic/rest-server/releases/download/v{{ rest_server_version }}/SHA256SUMS"
+        return_content: true
+        timeout: 60
+      register: rs_sums
+      retries: 5
+      delay: 10
+      until: rs_sums is succeeded
+
+    - name: Download
+      ansible.builtin.get_url:
+        url: "https://github.com/restic/rest-server/releases/download/v{{ rest_server_version }}/rest-server_{{ rest_server_version }}_linux_{{ rs_arch }}.tar.gz"
+        dest: /tmp/rest-server.tar.gz
+        checksum: "sha256:{{ rs_sums.content | regex_search('([0-9a-f]{64})\\s+rest-server_' ~ rest_server_version ~ '_linux_' ~ rs_arch ~ '.tar.gz', '\\1') | first }}"
+        mode: "0600"
+        timeout: 120
+      register: dl
+      retries: 5
+      delay: 10
+      until: dl is succeeded
+
+    - name: Unpack
+      ansible.builtin.unarchive:
+        src: /tmp/rest-server.tar.gz
+        dest: /tmp
+        remote_src: true
+
+    - name: Install binary
+      ansible.builtin.copy:
+        src: "/tmp/rest-server_{{ rest_server_version }}_linux_{{ rs_arch }}/rest-server"
+        dest: /usr/local/bin/rest-server
+        remote_src: true
+        mode: "0755"
+      notify: Restart rest-server
+
+- name: Password file exists
+  ansible.builtin.copy:
+    dest: /etc/rest-server/htpasswd
+    content: ""
+    force: false
+    owner: rest-server
+    mode: "0600"
+
+- name: One login per client that backs up here (password generated on the Ansible machine)
+  ansible.builtin.shell:
+    cmd: >-
+      printf %s "$PW" | htpasswd -v -i /etc/rest-server/htpasswd {{ item }} >/dev/null 2>&1 ||
+      { printf %s "$PW" | htpasswd -B -i /etc/rest-server/htpasswd {{ item }} 2>/dev/null && echo changed; }
+  environment:
+    PW: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/' ~ item ~ '-at-' ~ inventory_hostname ~ '-http', chars=['ascii_letters', 'digits'], length=32) }}"
+  loop: "{{ groups['backup_clients'] }}"
+  when: inventory_hostname in hostvars[item].backup_targets | default([])
+  register: rs_users
+  changed_when: "'changed' in rs_users.stdout"
+  no_log: true
+
+- name: Service
+  ansible.builtin.template:
+    src: rest-server.service.j2
+    dest: /etc/systemd/system/rest-server.service
+    mode: "0644"
+  notify: Restart rest-server
+
+- name: Open port 8000 only to the machines that back up here
+  ansible.posix.firewalld:
+    rich_rule: "rule family=ipv4 source address={{ item }} port port=8000 protocol=tcp accept"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ backup_allow_from }}"
+
+- name: Apply now
+  ansible.builtin.meta: flush_handlers
+
+- name: Running and enabled at boot
+  ansible.builtin.systemd_service:
+    name: rest-server
+    enabled: true
+    state: started

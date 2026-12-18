@@ -1,0 +1,25 @@
+# Managed by Ansible
+[Unit]
+Description=restic rest-server (append-only backup target, VPN-only)
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+User=rest-server
+Group=rest-server
+ExecStart=/usr/local/bin/rest-server --path /srv/restic --listen {{ backup_server_addr[inventory_hostname] }} --append-only --private-repos --htpasswd-file /etc/rest-server/htpasswd
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/restic
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+# home LAN address; reached from the VPN through home-router (no firewalld on Proxmox)
+ne_listen: "192.168.10.20:9100"
+ne_scrape: "192.168.10.20:9100"
+ne_services: "pveproxy pvedaemon pve-cluster ssh apt-daily-upgrade.timer"
+
+# --- backups ---
+backup_targets: [site2-server, cloud-vps]
+backup_paths: [/etc, /root, /var/backups/homelab-dumps]
+backup_excludes: []
+# config database + CT 102 (the VPN subnet router); VMs 100/101 are stopped lab VMs, not backed up
+backup_pre: |
+  python3 -c "import sqlite3; s=sqlite3.connect('file:/var/lib/pve-cluster/config.db?mode=ro', uri=True); d=sqlite3.connect('$DUMPS/pve-config.db'); s.backup(d); d.close()"
+  ( umask 022; vzdump 102 --mode snapshot --compress 0 --stdout --quiet 1 ) > "$DUMPS/ct102-vzdump.tar"
+# the Proxmox host is not on the VPN: send VPN traffic through CT 102 (home-router)
+tailnet_gateway: 192.168.10.30

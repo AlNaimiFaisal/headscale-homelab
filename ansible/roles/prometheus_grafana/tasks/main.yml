@@ -1,0 +1,92 @@
+# Prometheus + Grafana as Podman Quadlet containers (systemd services), VPN-only.
+- name: Data folders (container users - Prometheus 65534, Grafana 472)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0750"
+  loop:
+    - { path: /srv/prometheus/config, owner: 65534 }
+    - { path: /srv/prometheus/data, owner: 65534 }
+    - { path: /srv/grafana/data, owner: 472 }
+    - { path: /srv/grafana/provisioning/datasources, owner: 472 }
+
+- name: Prometheus scrape config (every machine in the 'monitored' group)
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /srv/prometheus/config/prometheus.yml
+    owner: "65534"
+    mode: "0640"
+  notify: Restart prometheus
+
+- name: Grafana data source
+  ansible.builtin.template:
+    src: datasource.yml.j2
+    dest: /srv/grafana/provisioning/datasources/prometheus.yml
+    owner: "472"
+    mode: "0640"
+  notify: Restart grafana
+
+- name: Grafana admin password (generated once, kept on the server, no trailing newline)
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl rand -base64 24 | tr -d '\n' > /root/grafana-admin-password
+    creates: /root/grafana-admin-password
+
+- name: Strip a trailing newline from an older password file (it became part of the password)
+  ansible.builtin.shell:
+    cmd: >-
+      [ -z "$(tail -c1 /root/grafana-admin-password)" ] &&
+      truncate -s -1 /root/grafana-admin-password && echo changed || true
+  register: gpw_fix
+  changed_when: "'changed' in gpw_fix.stdout"
+
+- name: Load the password into a Podman secret (replaced when the file was fixed)
+  ansible.builtin.shell:
+    cmd: >-
+      {% if gpw_fix is changed %}podman secret rm grafana-admin >/dev/null 2>&1;{% endif %}
+      podman secret exists grafana-admin || podman secret create grafana-admin /root/grafana-admin-password
+  register: gsecret
+  changed_when: gsecret.stdout | length > 0   # 'create' prints the new secret ID
+  notify: Restart grafana
+
+- name: Quadlet units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/containers/systemd/{{ item }}"
+    mode: "0644"
+  loop: [prometheus.container, grafana.container]
+  notify: [Reload systemd, Restart prometheus, Restart grafana]
+
+- name: Accept VPN routes, so Prometheus can reach the home LAN (Proxmox host) through home-router
+  ansible.builtin.shell:
+    cmd: >-
+      tailscale debug prefs | grep -q '"RouteAll": true' ||
+      { tailscale set --accept-routes && echo changed; }
+  register: ts_routes
+  changed_when: "'changed' in ts_routes.stdout"
+
+- name: Open the web ports to the VPN only
+  ansible.posix.firewalld:
+    rich_rule: "rule family=ipv4 source address=100.64.0.0/10 port port={{ item }} protocol=tcp accept"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: [9091, 3000]
+
+- name: Apply unit changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Start both (Quadlet services start at boot through their [Install] section)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+  loop: [prometheus, grafana]
+
+- name: Set Grafana's stored admin password to the file (the env var only works on the very first start)
+  ansible.builtin.shell:
+    cmd: >-
+      for i in $(seq 1 20); do curl -fs -o /dev/null http://{{ grafana_addr }}:3000/api/health && break; sleep 3; done;
+      podman exec grafana grafana cli admin reset-admin-password "$(cat /root/grafana-admin-password)"
+  when: gsecret is changed and not ansible_check_mode
+  no_log: true

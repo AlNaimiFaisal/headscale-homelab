@@ -1,0 +1,20 @@
+# 127.0.0.1 for Hermes on the same machine, the VPN address for Prometheus on the site2-server
+ne_listen: "127.0.0.1:9100,100.64.0.3:9100"
+ne_scrape: "100.64.0.3:9100"
+ne_allow_from: "100.64.0.5"
+ne_services: "headscale caddy tailscaled firewalld nextcloud-pod nextcloud-app nextcloud-db nextcloud-redis nextcloud-cron.timer dnf-automatic.timer sshd"
+ne_tls_hosts: "vpn.example.com cloud.example.com"
+ne_headscale: true
+ne_nextcloud: nextcloud-app
+
+# --- backups ---
+backup_targets: [site2-server]
+backup_allow_from: ["100.64.0.5", "192.168.10.20"]   # site2-server, Proxmox host
+backup_paths: [/etc, /root, /var/lib/headscale, /srv/nextcloud/data, /srv/nextcloud/html/config,
+               /srv/nextcloud/html/custom_apps, /home/hermes, /var/lib/hermes-audit, /usr/local/libexec,
+               /usr/local/bin, /var/backups/homelab-dumps]
+backup_excludes: [/var/lib/headscale/db.sqlite*, /home/hermes/.hermes/cache, /home/hermes/.hermes/hermes-agent,
+                  /home/hermes/.hermes/tools, /home/hermes/.hermes/installs, /srv/restic]
+backup_pre: |
+  python3 -c "import sqlite3; s=sqlite3.connect('file:/var/lib/headscale/db.sqlite?mode=ro', uri=True); d=sqlite3.connect('$DUMPS/headscale.sqlite'); s.backup(d); d.close()"
+  podman exec nextcloud-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$DUMPS/nextcloud.sql"
