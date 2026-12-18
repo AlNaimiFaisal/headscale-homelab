@@ -68,6 +68,31 @@ flowchart LR
 
 The collector reports pending/security updates, reboot-required, failed systemd units, container state and restart loops, failed SSH logins, TLS days left, VPN device status (unknown device = CRITICAL) and component versions. Design rule: **enforce "no changes without approval" with permissions, not prompts.**
 
+## Autonomous AIOps jobs: scripts watch, the AI thinks
+
+Seven scheduled jobs run inside the agent's scheduler. **Plain scripts do the checking** (cheap, deterministic, silent when nothing changes); **the AI is woken only when something changes**, to investigate, research updates and write short reports.
+
+```mermaid
+flowchart LR
+    s["Watch scripts<br/>every 5 min / hourly"] -- "state changed" --> a["Telegram alert<br/>(no AI)"]
+    s -- "output changed<br/>(monitor mode)" --> h["Hermes investigates<br/>official sources only"]
+    h --> t["Owner on Telegram<br/>verdict + U-001 proposal"]
+    h -- "saves what worked" --> k["Skills"]
+    k -. "daily root snapshot<br/>(agent can't rewrite)" .-> au["Audit repo<br/>weekly review"]
+```
+
+| Job | Schedule | AI? | Sends |
+| --- | --- | --- | --- |
+| device-watch | 5 min | No | Server offline after 2 failed checks, back online, unknown device on the VPN |
+| device-investigate | 15 min | On change | Likely cause when a server stays down 30+ min |
+| health-watch | hourly | No | New or cleared CRITICAL/WARN |
+| issue-investigate | hourly | On change | Cause and proposed fix for each new problem |
+| update-watch | hourly | On change | ✅ Safe / ⏳ Wait / ⚠️ Read first per new update, with the official advisory link |
+| morning-brief | 07:00 | Yes | Day's status in at most 10 lines |
+| weekly-review | Sunday | Yes | Self-review, including every skill it created or changed |
+
+**Self-improvement with guardrails:** the agent saves research methods as skills, but its rules, scripts and configs are root-owned and immutable (`chattr +i`), a daily root-owned git snapshot records every change to its skills and memory, and no skill can grant a permission it does not have.
+
 ## Results
 
 | Metric | Value |
@@ -88,7 +113,7 @@ The collector reports pending/security updates, reboot-required, failed systemd 
 headscale/   setup.sh (Headscale + Caddy installer), policy.example.hujson, Caddyfile.example
 nextcloud/   nextcloud-setup.sh (Podman Quadlet pod, VPN-only Caddy site, split DNS)
 monitoring/  install-monitoring.sh, node-status.sh (read-only collector), fleet-status.py
-hermes/      SOUL.monitoring.md (agent rules: read-only, official sources, approval IDs)
+hermes/      SOUL.monitoring.md + SOUL.jobs.md (agent rules), jobs/ (watch scripts, prompts, audit, create-jobs.sh)
 docs/        components.md, decisions.md
 oci/         launch-retry.sh (retries Always Free A1 launches until capacity frees up)
 ```
@@ -100,6 +125,7 @@ oci/         launch-retry.sh (retries Always Free A1 launches until capacity fre
 3. Apply `headscale/policy.example.hujson` (`headscale policy check`, then restart Headscale).
 4. Optional: `bash nextcloud/nextcloud-setup.sh cloud.example.com <vm-vpn-ip>`.
 5. Optional: `sudo bash monitoring/install-monitoring.sh --listen <vpn-ip>:9100 --allow-from <monitor-vpn-ip>` on each machine.
+6. Optional: copy `hermes/jobs/*.py` to the agent's `~/.hermes/scripts/` (root-owned), install `hermes-audit.sh` with a daily timer, then `CHAT=<telegram-id> bash hermes/jobs/create-jobs.sh` as the agent user.
 
 Names, IPs and domains in this repo are placeholders.
 

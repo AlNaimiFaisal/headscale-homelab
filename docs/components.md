@@ -34,3 +34,10 @@ What each part does, why it is there, and how it is secured. Names and addresses
 ## Hermes (AI ops agent)
 - **Does:** open-source Hermes Agent, reachable on Telegram (locked to one user ID). Runs `fleet-status`, which reads every metrics page and reports problems first; researches updates in official sources; proposes changes with an ID, risk and exact commands.
 - **Secured by:** its own Linux user with no sudo and no SSH keys anywhere. It can read, it cannot change. Rules in [`SOUL.monitoring.md`](../hermes/SOUL.monitoring.md).
+
+## Automated jobs (Hermes scheduler)
+- **Does:** seven jobs (see the README table). Watch scripts in `~/.hermes/scripts/` alert directly; monitor-mode jobs wake the AI only when a script's output changes; morning brief and weekly self-review run on a clock. Quiet runs answer `[SILENT]` and send nothing.
+- **State:** `~/.local/state/fleet/` (device and health state, events log, update cache). The status collector now publishes one `node_status_update_available{package,version,advisory,severity}` line per pending package, so updates can be researched by name.
+- **Secured by:** scripts, rules (`SOUL.md`) and fleet configs are root-owned and `chattr +i`, so the agent can read but not edit or replace them. `hermes-audit.timer` (root, daily) snapshots its skills, memories, rules and job list into `/var/lib/hermes-audit`, a git repo it can read but not rewrite; the weekly review is built from that diff.
+- **Files:** [`hermes/jobs/`](../hermes/jobs/), [`SOUL.jobs.md`](../hermes/SOUL.jobs.md).
+

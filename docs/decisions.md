@@ -37,11 +37,22 @@ Short records of what was chosen, what was rejected, and the trade-off accepted.
 - **How it was rolled out:** runtime-only firewall change with a 10-minute automatic revert, tested over the VPN and from outside, then made permanent.
 - **Trade-off:** if the VPN breaks, recovery goes through the slower serial console.
 
+### 9. Scripts watch, the AI thinks
+- **Rejected:** asking the AI agent to check every machine every hour. That is 24+ model runs a day against a subscription limit, and a language model can misread a number.
+- **Decision:** deterministic scripts check and alert on state changes; the agent runs only when a script's output changes (monitor mode) or on the morning/weekly schedule.
+- **Trade-off:** two messages for some events (the instant alert, then the investigation), in exchange for alerts that never depend on the model.
+
+### 10. Self-improving agent, tamper-evident
+- **Context:** the agent can write its own skills, and anything it reads while researching could try to poison them.
+- **Decision:** its rules, scripts and configs are root-owned and immutable; a daily root-owned git snapshot records its skills, memories, rules and jobs; the weekly self-review is built from that diff and flags anything that touches changing systems.
+- **Why it is safe to let it learn:** a skill is only instructions. Its permissions (no sudo, no keys, read-only network rules) are enforced by the OS and the VPN, so no skill can widen them.
+
 ## Known gaps (accepted for now, planned)
 | Gap | Risk | Plan |
 | --- | --- | --- |
 | No automated backups yet | Losing the VM loses Headscale's keys and Nextcloud data | Database-consistent backups (SQLite backup, `pg_dump`, maintenance mode) to the second site |
 | Phone has the same access as the laptop | A lost phone could reach every server | Limit the phone to app ports and the exit node |
 | Nextcloud and Headscale share one VM, no resource limits | A runaway Nextcloud job could starve the control plane | `MemoryMax=` / `CPUQuota=` on the Nextcloud units |
+| The agent runs on the cloud VM, so it cannot report the VM itself being down | An outage of the VM goes unnoticed until the owner looks | A small outside watcher at home pings the VM and alerts on Telegram |
 | Agent reports leave the network | Versions and hostnames reach the LLM provider and Telegram | Accepted for a home lab; local inference is the alternative |
 | Relay fallback uses public DERP servers | Dependency on an external relay (traffic stays encrypted) | Enable Headscale's embedded DERP |

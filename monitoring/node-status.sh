@@ -42,22 +42,36 @@ command -v docker    >/dev/null && ver docker "$(docker version --format '{{.Ser
 command -v pveversion >/dev/null && ver proxmox-ve "$(pveversion 2>/dev/null | cut -d/ -f2)"
 
 # ---------- pending updates ----------
-upd_all=-1 upd_sec=-1
+upd_all=-1 upd_sec=-1 pkglist=""
 if command -v dnf >/dev/null; then
   # refresh metadata at most hourly (dnf honours metadata_expire); never installs
   timeout 300 dnf -q makecache --timer >/dev/null 2>&1
-  upd_all=$(timeout 300 dnf -q -C check-update 2>/dev/null | grep -cE '^[A-Za-z0-9_.+-]+\.[a-z0-9_]+ ')
-  upd_sec=$(timeout 300 dnf -q -C updateinfo list --security --available 2>/dev/null | grep -cE '^[A-Z]')
+  cu=$(timeout 300 dnf -q -C check-update 2>/dev/null | grep -E '^[A-Za-z0-9_.+-]+\.[a-z0-9_]+ ')
+  ui=$(timeout 300 dnf -q -C updateinfo list --security --available 2>/dev/null | grep -E '^[A-Z]')
+  upd_all=$(printf '%s\n' "$cu" | grep -c .)
+  upd_sec=$(printf '%s\n' "$ui" | grep -c .)
+  # one line per package: name version advisory severity (advisory "-" = not a security fix)
+  pkglist=$(awk 'NR==FNR { split($2, s, "/"); adv[$3]=$1; sev[$3]=s[1]; next }
+    { n=$1; a=n; sub(/\.[^.]+$/, "", n); sub(/^.*\./, "", a); k=n "-" $2 "." a
+      print n, $2, (k in adv ? adv[k] : "-"), (k in sev ? sev[k] : "-") }' \
+    <(printf '%s\n' "$ui" | grep .) <(printf '%s\n' "$cu" | grep .))
 elif command -v apt-get >/dev/null; then
   # uses the existing package lists (Debian/Proxmox refresh them with apt-daily.timer)
   sim=$(timeout 300 apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep '^Inst ')
   upd_all=$(printf '%s\n' "$sim" | grep -c '^Inst ')
   upd_sec=$(printf '%s\n' "$sim" | grep -ci 'security')
+  pkglist=$(printf '%s\n' "$sim" | grep '^Inst ' | awk '{ v=$0; sub(/^[^(]*\(/, "", v); split(v, f, " ")
+    print $2, f[1], (index($0, "security") ? "security" : "-"), "-" }')
 fi
 m "# HELP node_status_updates_pending Packages with an update available (-1 = unknown)."
 m "# TYPE node_status_updates_pending gauge"
 m "node_status_updates_pending{type=\"all\"} $upd_all"
 m "node_status_updates_pending{type=\"security\"} $upd_sec"
+m "# HELP node_status_update_available One line per pending package (first 150): new version, advisory and severity when it is a security fix."
+m "# TYPE node_status_update_available gauge"
+printf '%s\n' "$pkglist" | grep . | head -150 | tr -d '"\\' | while read -r p v adv sev; do
+  m "node_status_update_available{package=\"$p\",version=\"$v\",advisory=\"$adv\",severity=\"$sev\"} 1"
+done
 
 reboot=0
 if command -v needs-restarting >/dev/null; then

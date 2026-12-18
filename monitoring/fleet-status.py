@@ -146,8 +146,11 @@ def check(name, rows, known):
     fl = one(rows, "node_status_ssh_failed_logins_1h")
     if fl is not None:
         info["ssh_fail_1h"] = int(fl)
-        if fl > 300:
-            add("INFO", f"{int(fl)} failed SSH logins in the last hour (bots; key-only login)")
+        # SSH is reachable only over the VPN / LAN now, so failures are unusual
+        if fl >= 5:
+            add("WARN", f"{int(fl)} failed SSH logins in the last hour (SSH is not public: check who)")
+        elif fl > 0:
+            add("INFO", f"{int(fl)} failed SSH login(s) in the last hour")
     for l, v in every(rows, "node_status_tls_cert_days_left"):
         if v < 0:
             add("WARN", f"TLS check failed for {l.get('host')}")
