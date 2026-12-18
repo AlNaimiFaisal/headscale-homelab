@@ -113,6 +113,7 @@ flowchart LR
 headscale/   setup.sh (Headscale + Caddy installer), policy.example.hujson, Caddyfile.example
 nextcloud/   nextcloud-setup.sh (Podman Quadlet pod, VPN-only Caddy site, split DNS)
 monitoring/  install-monitoring.sh, node-status.sh (read-only collector), fleet-status.py
+ansible/     auto-updates.yml (security updates on every RHEL-family server), inventory.example.ini
 hermes/      SOUL.monitoring.md + SOUL.jobs.md (agent rules), jobs/ (watch scripts, prompts, audit, create-jobs.sh)
 docs/        components.md, decisions.md
 oci/         launch-retry.sh (retries Always Free A1 launches until capacity frees up)
@@ -126,6 +127,8 @@ oci/         launch-retry.sh (retries Always Free A1 launches until capacity fre
 4. Optional: `bash nextcloud/nextcloud-setup.sh cloud.example.com <vm-vpn-ip>`.
 5. Optional: `sudo bash monitoring/install-monitoring.sh --listen <vpn-ip>:9100 --allow-from <monitor-vpn-ip>` on each machine.
 6. Optional: copy `hermes/jobs/*.py` to the agent's `~/.hermes/scripts/` (root-owned), install `hermes-audit.sh` with a daily timer, then `CHAT=<telegram-id> bash hermes/jobs/create-jobs.sh` as the agent user.
+
+7. Automatic security updates everywhere: `cd ansible && cp inventory.example.ini inventory.ini`, edit it, then `ansible-playbook auto-updates.yml --check --diff -K` and the same without `--check`.
 
 Names, IPs and domains in this repo are placeholders.
 

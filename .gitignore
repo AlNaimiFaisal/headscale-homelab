@@ -4,3 +4,4 @@
 subnet-id
 public-ip
 .DS_Store
+ansible/inventory.ini

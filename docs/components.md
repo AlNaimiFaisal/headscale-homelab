@@ -41,3 +41,8 @@ What each part does, why it is there, and how it is secured. Names and addresses
 - **Secured by:** scripts, rules (`SOUL.md`) and fleet configs are root-owned and `chattr +i`, so the agent can read but not edit or replace them. `hermes-audit.timer` (root, daily) snapshots its skills, memories, rules and job list into `/var/lib/hermes-audit`, a git repo it can read but not rewrite; the weekly review is built from that diff.
 - **Files:** [`hermes/jobs/`](../hermes/jobs/), [`SOUL.jobs.md`](../hermes/SOUL.jobs.md).
 
+## Ansible (configuration as code)
+- **Does:** applies the same configuration to every server from the laptop, over the VPN. First playbook: [`auto-updates.yml`](../ansible/auto-updates.yml) installs and configures `dnf-automatic` (security updates only, installed automatically, reboot only when needed) with a per-server time so servers never reboot together.
+- **Why from the laptop:** the cloud VM hosts the AI agent and holds no keys that can change other machines; the control node stays with the owner.
+- **Workflow:** `--check --diff` first (dry run), then the real run, then a second run that must report `changed=0` (idempotent).
+

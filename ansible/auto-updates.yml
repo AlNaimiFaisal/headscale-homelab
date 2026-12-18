@@ -1,0 +1,53 @@
+---
+- name: Automatic security updates on RHEL-family servers
+  hosts: rhel
+  become: true
+
+  tasks:
+    - name: Install dnf-automatic
+      ansible.builtin.dnf:
+        name: dnf-automatic
+        state: present
+
+    - name: Security updates only, install them, reboot only when needed
+      community.general.ini_file:
+        path: /etc/dnf/automatic.conf
+        section: commands
+        option: "{{ item.option }}"
+        value: "{{ item.value }}"
+        mode: "0644"
+      loop:
+        - { option: upgrade_type, value: security }
+        - { option: apply_updates, value: "yes" }
+        - { option: reboot, value: when-needed }
+
+    - name: Folder for the timer override
+      ansible.builtin.file:
+        path: /etc/systemd/system/dnf-automatic.timer.d
+        state: directory
+        mode: "0755"
+
+    - name: Run at this server's own time
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/dnf-automatic.timer.d/schedule.conf
+        content: |
+          [Timer]
+          OnCalendar=
+          OnCalendar=*-*-* {{ update_time }} UTC
+          RandomizedDelaySec=0
+        mode: "0644"
+      notify: Reload systemd
+
+    - name: Apply the new schedule before starting the timer
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable the timer
+      ansible.builtin.systemd_service:
+        name: dnf-automatic.timer
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
