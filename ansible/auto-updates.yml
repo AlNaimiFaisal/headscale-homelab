@@ -38,6 +38,12 @@
         mode: "0644"
       notify: Reload systemd
 
+    - name: Remove the old hand-made schedule (Ansible owns it now)
+      ansible.builtin.file:
+        path: /etc/systemd/system/dnf-automatic.timer.d/override.conf
+        state: absent
+      notify: Reload systemd
+
     - name: Apply the new schedule before starting the timer
       ansible.builtin.meta: flush_handlers
 
