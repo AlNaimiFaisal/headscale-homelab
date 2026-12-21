@@ -63,7 +63,8 @@ Short records of what was chosen, what was rejected, and the trade-off accepted.
 - **Why:** the free cloud VM already carries Headscale, Nextcloud and the agent in 6 GB; the agent keeps reading live metrics pages, Prometheus adds history.
 
 ### 14. Capped apps, protected control plane
-- **Chosen:** Nextcloud in its own systemd slice (1.8 GB soft / 2.2 GB hard, 80% CPU) and the agent's user slice capped (1.5 GB, 60% CPU); Headscale, Caddy and Tailscale get high CPU weight and an OOM score of -900 ([`resource-limits.yml`](../ansible/resource-limits.yml)).
+- **Chosen:** Nextcloud in its own systemd slice (1.8 GB soft / 2.2 GB hard, 80% CPU); the agent's user slice gets a memory cap (2.2 GB) and a low CPU weight but no CPU quota; `system.slice` gets CPU weight 500, and Headscale, Caddy and Tailscale an OOM score of -900 ([`resource-limits.yml`](../ansible/resource-limits.yml)).
+- **Lesson:** a 60% CPU quota on the agent first looked safe, but a quota limits even when the CPU is idle: parallel cron jobs timed out after a reboot. Priority (weights) instead of a ceiling fixed it; three parallel agent starts went from 13.9 s to 8.4 s. Weights only compete between sibling cgroups, so the priority belongs on `system.slice`, not only on each service.
 - **Why:** one 1-CPU / 6 GB VM runs the VPN and the apps; a runaway upload or agent task must never take the VPN down.
 
 ### 15. An outside watcher with its own bot

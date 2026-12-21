@@ -1,0 +1,41 @@
+---
+# The VPN router container (CT102) must start on boot, before anything else.
+# Lesson from a Proxmox reboot: it didn't, and the home LAN dropped off the VPN.
+# Run: ansible-playbook proxmox-containers.yml --check --diff   then without --check
+- name: Containers that must start on boot
+  hosts: debian
+  become: true
+  vars:
+    boot_containers:
+      - { id: 102, order: 1 }   # home-router, subnet router for the home LAN
+
+  tasks:
+    - name: Read each container's config
+      ansible.builtin.command: "pct config {{ item.id }}"
+      loop: "{{ boot_containers }}"
+      register: ct_config
+      changed_when: false
+      check_mode: false
+
+    - name: Start on boot, in the right order
+      ansible.builtin.command: "pct set {{ item.item.id }} --onboot 1 --startup order={{ item.item.order }}"
+      loop: "{{ ct_config.results }}"
+      loop_control:
+        label: "CT{{ item.item.id }}"
+      when: >-
+        not (item.stdout is search('(?m)^onboot: 1$')) or
+        not (item.stdout is search('(?m)^startup: .*order=' ~ item.item.order ~ '(,|$)'))
+
+    - name: Make sure each container is running now
+      ansible.builtin.command: "pct status {{ item.id }}"
+      loop: "{{ boot_containers }}"
+      register: ct_status
+      changed_when: false
+      check_mode: false
+
+    - name: Start any that are stopped
+      ansible.builtin.command: "pct start {{ item.item.id }}"
+      loop: "{{ ct_status.results }}"
+      loop_control:
+        label: "CT{{ item.item.id }}"
+      when: "'status: running' not in item.stdout"
