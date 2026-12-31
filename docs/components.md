@@ -38,6 +38,11 @@ What each part does, why it is there, and how it is secured. Names and addresses
 - **Watched by:** the backup script writes `homelab_backup_*` metrics; the agent warns on a failed run or a backup older than 26 h.
 - **Files:** [`backups.yml`](../ansible/backups.yml), [`roles/restic_server`](../ansible/roles/restic_server), [`roles/restic_client`](../ansible/roles/restic_client).
 
+## Pi-hole (ad-blocking DNS)
+- **Does:** one Pi-hole per network blocks ads, trackers, malware and phishing by DNS: an unprivileged Debian LXC on the Proxmox host (home) and a container on the site-2 server. 37 blocklists (Hagezi Pro++ and Threat Intelligence, OISD big, StevenBlack, the Firebog "ticked" set), about 3.85 million domains.
+- **Secured by:** listening mode `LOCAL` (answers only its own network); IPv6 off in the LXC because the home router allows inbound IPv6; firewalld lets only the site LAN reach DNS and the web page on the site-2 server. The admin password is generated on the laptop and loaded as a Podman secret, so it never shows in the unit or `podman inspect`.
+- **Files:** [`pihole.yml`](../ansible/pihole.yml) (play 1 creates the LXC, play 2 applies the role), [`roles/pihole`](../ansible/roles/pihole).
+
 ## Hermes (AI ops agent)
 - **Does:** open-source Hermes Agent, reachable on Telegram (locked to one user ID). Runs `fleet-status`, which reads every metrics page and reports problems first; researches updates in official sources; proposes changes with an ID, risk and exact commands.
 - **Secured by:** its own Linux user with no sudo and no SSH keys anywhere. It can read, it cannot change. Rules in [`SOUL.monitoring.md`](../hermes/SOUL.monitoring.md).
@@ -49,7 +54,7 @@ What each part does, why it is there, and how it is secured. Names and addresses
 - **Files:** [`hermes/jobs/`](../hermes/jobs/), [`SOUL.jobs.md`](../hermes/SOUL.jobs.md).
 
 ## Ansible (configuration as code)
-- **Does:** applies the same configuration to every server from the laptop, over the VPN. Playbooks: [`auto-updates.yml`](../ansible/auto-updates.yml) (`dnf-automatic` on RHEL, `unattended-upgrades` without reboots on the Proxmox host, a per-machine time), [`monitoring.yml`](../ansible/monitoring.yml), [`backups.yml`](../ansible/backups.yml) and [`backup-prune.yml`](../ansible/backup-prune.yml). Per-machine settings live in `host_vars/`; secrets are generated with the `password` lookup and hidden with `no_log`.
+- **Does:** applies the same configuration to every server from the laptop, over the VPN. Playbooks: [`auto-updates.yml`](../ansible/auto-updates.yml) (`dnf-automatic` on RHEL, `unattended-upgrades` without reboots on the Proxmox host, a per-machine time), [`monitoring.yml`](../ansible/monitoring.yml), [`backups.yml`](../ansible/backups.yml), [`backup-prune.yml`](../ansible/backup-prune.yml), [`resource-limits.yml`](../ansible/resource-limits.yml), [`oracle-watch.yml`](../ansible/oracle-watch.yml), [`proxmox-containers.yml`](../ansible/proxmox-containers.yml) and [`pihole.yml`](../ansible/pihole.yml). Per-machine settings live in `host_vars/`; secrets are generated with the `password` lookup and hidden with `no_log`.
 - **Why from the laptop:** the cloud VM hosts the AI agent and holds no keys that can change other machines; the control node stays with the owner.
 - **Workflow:** `--check --diff` first (dry run), then the real run, then a second run that must report `changed=0` (idempotent).
 

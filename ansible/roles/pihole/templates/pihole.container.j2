@@ -1,0 +1,30 @@
+# Managed by Ansible (roles/pihole)
+[Unit]
+Description=Pi-hole ad-blocking DNS
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=pihole
+Image={{ pihole_image }}
+Network=host
+Volume=/srv/pihole/etc:/etc/pihole:Z
+Secret=pihole-admin
+Environment=TZ={{ pihole_tz }}
+Environment=WEBPASSWORD_FILE=pihole-admin
+Environment=FTLCONF_dns_upstreams={{ pihole_upstreams }}
+# answer only clients on directly connected networks (never the internet over IPv6)
+Environment=FTLCONF_dns_listeningMode=LOCAL
+Environment=FTLCONF_webserver_port={{ pihole_web_port }}
+# the host keeps its own time (chrony); no NTP server or clock sync from Pi-hole
+Environment=FTLCONF_ntp_ipv4_active=false
+Environment=FTLCONF_ntp_ipv6_active=false
+Environment=FTLCONF_ntp_sync_active=false
+AddCapability=SYS_NICE
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

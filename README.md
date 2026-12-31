@@ -120,7 +120,7 @@ nextcloud/   nextcloud-setup.sh (Podman Quadlet pod, VPN-only Caddy site, split 
 monitoring/  install-monitoring.sh, node-status.sh (read-only collector), fleet-status.py
 ansible/     auto-updates.yml (RHEL + Debian/Proxmox), monitoring.yml (node_exporter + Prometheus/Grafana),
              backups.yml + backup-prune.yml (restic), resource-limits.yml (cgroup caps),
-             oracle-watch.yml (outside down-watcher), proxmox-containers.yml (boot order), roles/, host_vars/, group_vars/, inventory.example.ini
+             oracle-watch.yml (outside down-watcher), proxmox-containers.yml (boot order), pihole.yml (ad-blocking DNS), roles/, host_vars/, group_vars/, inventory.example.ini
 hermes/      SOUL.monitoring.md + SOUL.jobs.md (agent rules), jobs/ (watch scripts, prompts, audit, create-jobs.sh)
 docs/        components.md, decisions.md
 oci/         launch-retry.sh (retries Always Free A1 launches until capacity frees up)

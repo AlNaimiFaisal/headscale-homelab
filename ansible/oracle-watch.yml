@@ -49,7 +49,7 @@
           now=$(date +%s)
 
           send() {  # $1 = text; returns 1 if it could not be sent
-            [ -n "${TG_TOKEN:-}" ] || { echo "no bot token, not sent: $1"; return 1; }
+            [ -n "${TG_TOKEN:-}" ] || { echo "no bot token, not sent: $1"; return 2; }
             curl -fsS -m 15 -o /dev/null "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
               --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1" || return 1
           }
@@ -58,12 +58,13 @@
           pub=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ watch_public_url }}")
           [ "$pub" = 200 ] || problems+="public Headscale check failed (HTTP $pub); "
           vpn=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ watch_vpn_url }}")
-          [ "$vpn" != 000 ] || problems+="no answer over the VPN; "
+          [ "$vpn" != 000 ] || problems+="no answer over the VPN (if the public check passed, the home VPN router CT102 may be down); "
 
           if [ -z "$problems" ]; then
             if [ -n "$DOWN_SINCE" ]; then
               mins=$(( (now - DOWN_SINCE) / 60 ))
-              send "🟢 Cloud VM is back (down about ${mins} min). Headscale and the VPN answer again." && rm -f $STATE/down_since $STATE/last_alert
+              send "🟢 Cloud VM is back (down about ${mins} min). Headscale and the VPN answer again."
+              [ $? -ne 1 ] && rm -f $STATE/down_since $STATE/last_alert
             fi
             echo 0 > $STATE/fails
             exit 0

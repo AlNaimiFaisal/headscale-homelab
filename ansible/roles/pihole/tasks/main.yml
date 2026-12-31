@@ -1,0 +1,105 @@
+# Pi-hole as a Podman Quadlet container (systemd service), same on RHEL and Debian.
+- name: Podman (Debian container)
+  ansible.builtin.apt:
+    name: [podman, sqlite3]
+    update_cache: true
+    cache_valid_time: 86400
+  when: ansible_facts.os_family == 'Debian'
+
+- name: No IPv6 in the LXC (the home router hands out public IPv6 and allows inbound)
+  ansible.posix.sysctl:
+    name: net.ipv6.conf.all.disable_ipv6
+    value: "1"
+    sysctl_file: /etc/sysctl.d/90-no-ipv6.conf
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Data folder
+  ansible.builtin.file:
+    path: /srv/pihole/etc
+    state: directory
+    mode: "0755"
+
+- name: Admin password (generated on the Mac into credentials/, never printed)
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/pihole-' ~ inventory_hostname ~ '-password', length=24, chars=['ascii_letters', 'digits']) }}"
+    dest: /root/pihole-admin-password
+    mode: "0600"
+  no_log: true
+  register: pw_file
+
+- name: Load the password into a Podman secret
+  ansible.builtin.shell:
+    cmd: >-
+      {% if pw_file is changed %}podman secret rm pihole-admin >/dev/null 2>&1;{% endif %}
+      podman secret exists pihole-admin || podman secret create pihole-admin /root/pihole-admin-password
+  register: psecret
+  changed_when: psecret.stdout | length > 0
+  notify: Restart pihole
+
+- name: Quadlet unit
+  ansible.builtin.template:
+    src: pihole.container.j2
+    dest: /etc/containers/systemd/pihole.container
+    mode: "0644"
+  notify: [Reload systemd, Restart pihole]
+
+- name: Firewall - DNS and web page from the local network only (RHEL)
+  ansible.posix.firewalld:
+    rich_rule: "rule family=ipv4 source address={{ pihole_lan }} port port={{ item }} accept"
+    zone: public
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: ["53 protocol=udp", "53 protocol=tcp", "{{ pihole_web_port }} protocol=tcp"]
+  when: ansible_facts.os_family == 'RedHat'
+
+- name: Apply unit changes before starting
+  ansible.builtin.meta: flush_handlers
+
+- name: Pi-hole running
+  ansible.builtin.systemd_service:
+    name: pihole
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"   # the unit does not exist yet in a first dry run
+
+- name: Wait for Pi-hole's databases
+  ansible.builtin.command: podman exec pihole test -s /etc/pihole/gravity.db
+  register: gdb
+  until: gdb.rc == 0
+  retries: 30
+  delay: 5
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Blocklists (adds missing ones, leaves your own changes alone)
+  ansible.builtin.shell:
+    cmd: |
+      before=$(podman exec pihole pihole-FTL sqlite3 /etc/pihole/gravity.db "SELECT count(*) FROM adlist;")
+      podman exec -i pihole pihole-FTL sqlite3 /etc/pihole/gravity.db <<'SQL'
+      {% for u in pihole_blocklists %}
+      INSERT OR IGNORE INTO adlist (address, enabled, comment, type) VALUES ('{{ u }}', 1, 'Ansible', 0);
+      {% endfor %}
+      SQL
+      after=$(podman exec pihole pihole-FTL sqlite3 /etc/pihole/gravity.db "SELECT count(*) FROM adlist;")
+      [ "$before" != "$after" ] && echo "added $((after - before))" || true
+  register: lists
+  changed_when: "'added' in lists.stdout"
+  when: not ansible_check_mode
+
+- name: Download the lists (gravity) when lists were added
+  ansible.builtin.command: podman exec pihole pihole -g
+  when: lists is changed
+  register: gravity
+  changed_when: true
+
+- name: Blocked domains now
+  ansible.builtin.command: podman exec pihole pihole-FTL sqlite3 /etc/pihole/gravity.db "SELECT value FROM info WHERE property='gravity_count';"
+  register: gcount
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Show it
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: {{ gcount.stdout | default('?') }} domains blocked, web page http://{{ ansible_host }}:{{ pihole_web_port }}/admin (password in credentials/pihole-{{ inventory_hostname }}-password)"
+  when: not ansible_check_mode
